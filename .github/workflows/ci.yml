@@ -1,4 +1,4 @@
-name: Go CI/CD to Lightsail
+name: Build Binary & Deploy to VPS
 
 on:
   push:
@@ -18,31 +18,28 @@ jobs:
           go-version-file: "go.mod"
           cache: true
 
-      - name: Run tests on GitHub
+      - name: Run tests
         run: go test -v ./...
 
-      - name: Verify build on GitHub
-        run: go build ./...
+      - name: Build Linux binary
+        run: GOOS=linux GOARCH=amd64 go build -o app .
 
-  deploy-to-lightsail:
+  deploy-binary:
     needs: test-and-build
     runs-on: ubuntu-latest
 
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Copy source files to Lightsail
+      - name: Upload binary to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
           host: ${{ secrets.LIGHTSAIL_HOST }}
           username: ${{ secrets.LIGHTSAIL_USER }}
           key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
-          source: "main.go,go.mod,go.sum"
+          source: "app"
           target: "/opt/cicd"
           strip_components: 0
 
-      - name: Test, build, and restart service on Lightsail
+      - name: Make binary executable and restart service
         uses: appleboy/ssh-action@v1.2.0
         with:
           host: ${{ secrets.LIGHTSAIL_HOST }}
@@ -50,9 +47,7 @@ jobs:
           key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
           script: |
             set -e
-            cd /opt/cicd
-            go test -v ./...
-            go build -o app .
+            chmod +x /opt/cicd/app
             sudo systemctl restart cicd-api
             curl -sf http://127.0.0.1:8080/ping > /dev/null
-            echo "Deployed successfully"
+            echo "Binary deployed and service restarted"
