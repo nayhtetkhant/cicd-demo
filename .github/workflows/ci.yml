@@ -24,11 +24,22 @@ jobs:
       - name: Build Linux binary
         run: GOOS=linux GOARCH=amd64 go build -o app .
 
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-binary
+          path: app
+
   deploy-binary:
     needs: test-and-build
     runs-on: ubuntu-latest
 
     steps:
+      - name: Download binary artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: go-binary
+
       - name: Upload binary to VPS
         uses: appleboy/scp-action@v0.1.7
         with:
