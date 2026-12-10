@@ -1,0 +1,58 @@
+name: Go CI/CD to Lightsail
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: "go.mod"
+          cache: true
+
+      - name: Run tests on GitHub
+        run: go test -v ./...
+
+      - name: Verify build on GitHub
+        run: go build ./...
+
+  deploy-to-lightsail:
+    needs: test-and-build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Copy source files to Lightsail
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ${{ secrets.LIGHTSAIL_USER }}
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          source: "main.go,go.mod,go.sum"
+          target: "/opt/cicd"
+          strip_components: 0
+
+      - name: Test, build, and restart service on Lightsail
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.LIGHTSAIL_HOST }}
+          username: ${{ secrets.LIGHTSAIL_USER }}
+          key: ${{ secrets.LIGHTSAIL_SSH_KEY }}
+          script: |
+            set -e
+            cd /opt/cicd
+            go test -v ./...
+            go build -o app .
+            sudo systemctl restart cicd-api
+            curl -sf http://127.0.0.1:8080/ping > /dev/null
+            echo "Deployed successfully"
