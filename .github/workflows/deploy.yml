@@ -41,8 +41,10 @@ jobs:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
           AWS_REGION: ${{ env.AWS_REGION }}
         run: |
-          install -m 600 /dev/null key && echo "$SSH_KEY" > key
+          install -m 600 /dev/null key
           trap 'rm -f key' EXIT
+          printf '%s\n' "$SSH_KEY" > key
+          ssh-keygen -lf key
           SSH="ssh -i key -o StrictHostKeyChecking=accept-new ubuntu@$SSH_HOST"
           aws ecr get-login-password --region "$AWS_REGION" | $SSH "sudo docker login -u AWS --password-stdin $REGISTRY"
           $SSH "cd /opt/cicd && IMAGE=$IMAGE sudo -E docker compose pull && IMAGE=$IMAGE sudo -E docker compose up -d --remove-orphans && sudo docker image prune -f"
