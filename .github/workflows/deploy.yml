@@ -46,6 +46,16 @@ jobs:
           trap 'rm -f key' EXIT
           printf '%s\n' "$SSH_KEY" > key
           ssh-keygen -lf key
-          SSH="ssh -i key -o StrictHostKeyChecking=accept-new ubuntu@$SSH_HOST"
+
+          SSH_OPTS="-i key -o StrictHostKeyChecking=accept-new"
+          SSH="ssh $SSH_OPTS ubuntu@$SSH_HOST"
+          SCP="scp $SSH_OPTS"
+
+          $SSH "sudo mkdir -p /opt/cicd && sudo chown ubuntu:ubuntu /opt/cicd"
+          $SCP docker-compose.yml "ubuntu@$SSH_HOST:/opt/cicd/docker-compose.yml"
+
+          # Write/update IMAGE in /opt/cicd/.env (keeps other existing env vars if any)
+          $SSH "touch /opt/cicd/.env && grep -v '^IMAGE=' /opt/cicd/.env > /opt/cicd/.env.tmp || true; printf 'IMAGE=%s\n' '$IMAGE' >> /opt/cicd/.env.tmp && mv /opt/cicd/.env.tmp /opt/cicd/.env"
+
           aws ecr get-login-password --region "$AWS_REGION" | $SSH "sudo docker login -u AWS --password-stdin $REGISTRY"
-          $SSH "cd /opt/cicd && IMAGE=$IMAGE sudo -E docker compose pull && IMAGE=$IMAGE sudo -E docker compose up -d --remove-orphans && sudo docker image prune -f"
+          $SSH "cd /opt/cicd && sudo docker compose pull && sudo docker compose up -d --remove-orphans && sudo docker image prune -f"
