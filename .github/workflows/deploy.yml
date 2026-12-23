@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  id-token: write   # GitHub OIDC -> AWS role, no access keys
+  id-token: write
   contents: read
 
 env:
@@ -29,10 +29,20 @@ jobs:
 
       - name: Build and push
         run: |
-          IMAGE=${{ steps.ecr.outputs.registry }}/$ECR_REPO
-          docker build -t $IMAGE:${{ github.sha }} -t $IMAGE:latest .
-          docker push --all-tags $IMAGE
-          echo "IMAGE=$IMAGE:${{ github.sha }}" >> "$GITHUB_ENV"
+          REPO=${{ steps.ecr.outputs.registry }}/$ECR_REPO
+          API_IMAGE=$REPO:${{ github.sha }}
+          CADDY_IMAGE=$REPO:caddy-${{ github.sha }}
+
+          docker build -t "$API_IMAGE" -t "$REPO:latest" .
+          docker push "$API_IMAGE"
+          docker push "$REPO:latest"
+
+          docker build -f Dockerfile.caddy -t "$CADDY_IMAGE" -t "$REPO:caddy-latest" .
+          docker push "$CADDY_IMAGE"
+          docker push "$REPO:caddy-latest"
+
+          echo "IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
+          echo "CADDY_IMAGE=$CADDY_IMAGE" >> "$GITHUB_ENV"
 
       - name: Deploy to Lightsail
         env:
@@ -41,6 +51,7 @@ jobs:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
           AWS_REGION: ${{ env.AWS_REGION }}
           IMAGE: ${{ env.IMAGE }}
+          CADDY_IMAGE: ${{ env.CADDY_IMAGE }}
         run: |
           install -m 600 /dev/null key
           trap 'rm -f key' EXIT
@@ -54,8 +65,8 @@ jobs:
           $SSH "sudo mkdir -p /opt/cicd && sudo chown ubuntu:ubuntu /opt/cicd"
           $SCP docker-compose.yml "ubuntu@$SSH_HOST:/opt/cicd/docker-compose.yml"
 
-          # Write/update IMAGE in /opt/cicd/.env (keeps other existing env vars if any)
-          $SSH "touch /opt/cicd/.env && grep -v '^IMAGE=' /opt/cicd/.env > /opt/cicd/.env.tmp || true; printf 'IMAGE=%s\n' '$IMAGE' >> /opt/cicd/.env.tmp && mv /opt/cicd/.env.tmp /opt/cicd/.env"
+          # Write/update IMAGE and CADDY_IMAGE in /opt/cicd/.env
+          $SSH "touch /opt/cicd/.env && grep -v -E '^(IMAGE|CADDY_IMAGE)=' /opt/cicd/.env > /opt/cicd/.env.tmp || true; printf 'IMAGE=%s\nCADDY_IMAGE=%s\n' '$IMAGE' '$CADDY_IMAGE' >> /opt/cicd/.env.tmp && mv /opt/cicd/.env.tmp /opt/cicd/.env"
 
           aws ecr get-login-password --region "$AWS_REGION" | $SSH "sudo docker login -u AWS --password-stdin $REGISTRY"
           $SSH "cd /opt/cicd && sudo docker compose pull && sudo docker compose up -d --remove-orphans && sudo docker image prune -f"
