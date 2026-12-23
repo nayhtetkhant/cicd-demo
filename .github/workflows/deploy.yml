@@ -14,7 +14,32 @@ env:
   ECR_REPO: nhk/demogoserver
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      caddy: ${{ steps.filter.outputs.caddy }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            api:
+              - 'main.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'Dockerfile'
+              - 'gin-quickstart/**'
+            caddy:
+              - 'Caddyfile'
+              - 'Dockerfile.caddy'
+
   deploy:
+    needs: changes
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -27,22 +52,39 @@ jobs:
       - id: ecr
         uses: aws-actions/amazon-ecr-login@v2
 
-      - name: Build and push
+      - name: Build and push changed images
         run: |
           REPO=${{ steps.ecr.outputs.registry }}/$ECR_REPO
           API_IMAGE=$REPO:${{ github.sha }}
           CADDY_IMAGE=$REPO:caddy-${{ github.sha }}
 
-          docker build -t "$API_IMAGE" -t "$REPO:latest" .
-          docker push "$API_IMAGE"
-          docker push "$REPO:latest"
+          if [ "${{ needs.changes.outputs.api }}" = "true" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            docker build -t "$API_IMAGE" -t "$REPO:latest" .
+            docker push "$API_IMAGE"
+            docker push "$REPO:latest"
+            echo "IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
+          else
+            API_DIGEST=$(aws ecr describe-images \
+              --region "$AWS_REGION" \
+              --repository-name "$ECR_REPO" \
+              --image-ids imageTag=latest \
+              --query 'imageDetails[0].imageDigest' --output text)
+            echo "IMAGE=$REPO@$API_DIGEST" >> "$GITHUB_ENV"
+          fi
 
-          docker build -f Dockerfile.caddy -t "$CADDY_IMAGE" -t "$REPO:caddy-latest" .
-          docker push "$CADDY_IMAGE"
-          docker push "$REPO:caddy-latest"
-
-          echo "IMAGE=$API_IMAGE" >> "$GITHUB_ENV"
-          echo "CADDY_IMAGE=$CADDY_IMAGE" >> "$GITHUB_ENV"
+          if [ "${{ needs.changes.outputs.caddy }}" = "true" ]; then
+            docker build -f Dockerfile.caddy -t "$CADDY_IMAGE" -t "$REPO:caddy-latest" .
+            docker push "$CADDY_IMAGE"
+            docker push "$REPO:caddy-latest"
+            echo "CADDY_IMAGE=$CADDY_IMAGE" >> "$GITHUB_ENV"
+          else
+            CADDY_DIGEST=$(aws ecr describe-images \
+              --region "$AWS_REGION" \
+              --repository-name "$ECR_REPO" \
+              --image-ids imageTag=caddy-latest \
+              --query 'imageDetails[0].imageDigest' --output text)
+            echo "CADDY_IMAGE=$REPO@$CADDY_DIGEST" >> "$GITHUB_ENV"
+          fi
 
       - name: Deploy to Lightsail
         env:
@@ -65,7 +107,6 @@ jobs:
           $SSH "sudo mkdir -p /opt/cicd && sudo chown ubuntu:ubuntu /opt/cicd"
           $SCP docker-compose.yml "ubuntu@$SSH_HOST:/opt/cicd/docker-compose.yml"
 
-          # Write/update IMAGE and CADDY_IMAGE in /opt/cicd/.env
           $SSH "touch /opt/cicd/.env && grep -v -E '^(IMAGE|CADDY_IMAGE)=' /opt/cicd/.env > /opt/cicd/.env.tmp || true; printf 'IMAGE=%s\nCADDY_IMAGE=%s\n' '$IMAGE' '$CADDY_IMAGE' >> /opt/cicd/.env.tmp && mv /opt/cicd/.env.tmp /opt/cicd/.env"
 
           aws ecr get-login-password --region "$AWS_REGION" | $SSH "sudo docker login -u AWS --password-stdin $REGISTRY"
