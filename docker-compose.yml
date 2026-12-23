@@ -1,9 +1,6 @@
 services:
   api:
-    image: ${IMAGE_URI:-cicd-demo-api:local}
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: ${IMAGE}
     container_name: cicd-api
     restart: unless-stopped
     expose:
